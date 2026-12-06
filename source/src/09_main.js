@@ -36,6 +36,18 @@
     "ф": "left", "в": "right", "ц": "up", "ы": "down", "у": "e", "к": "r", "ь": "m", "м": "v" };
   window.addEventListener("keydown", e => {
     if (e.target && e.target.tagName === "INPUT") return;
+    // v1.1: while the name box is open, every key belongs to it - even if the box lost focus
+    // (inside a frame, or on a Mac, the automatic focus can fail and E was taken by the game)
+    const askBox = document.getElementById("ask");
+    if (askBox && askBox.style.display === "flex") {
+      const inp = document.getElementById("ask-input");
+      e.preventDefault();
+      try { inp.focus({ preventScroll: true }); } catch (_) { }
+      if (e.key === "Enter") document.getElementById("ask-ok").click();
+      else if (e.key === "Backspace") inp.value = inp.value.slice(0, -1);
+      else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && inp.value.length < 14) inp.value += e.key;
+      return;
+    }
     let k = KEYMAP[e.key];
     if (!k && /^[1-9]$/.test(e.key)) k = e.key;
     if (!k) return;
@@ -75,6 +87,7 @@
     askInput.value = ""; askInput.placeholder = def;
     ask.style.display = "flex";
     setTimeout(() => askInput.focus(), 50);
+    ask.onpointerdown = e => { if (e.target !== askInput && e.target.id !== "ask-ok") { e.preventDefault(); askInput.focus(); } };
     const done = () => { ask.style.display = "none"; askInput.blur(); cb(askInput.value || def); };
     document.getElementById("ask-ok").onclick = done;
     askInput.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); done(); } };
