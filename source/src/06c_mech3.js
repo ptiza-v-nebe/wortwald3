@@ -92,11 +92,65 @@ function renderCard(g, who, full) {
 
 // ------------------------------------------------------------------ the day clock
 const DAYTIMES = { morgen: { ru: "утро", greet: "guten_morgen" }, tag: { ru: "день", greet: "guten_tag" }, abend: { ru: "вечер", greet: "guten_abend" }, nacht: { ru: "ночь", greet: "gute_nacht" } };
-const DAY_TINT = { morgen: [255, 190, 120, 0.10], tag: null, abend: [240, 110, 70, 0.20], nacht: [16, 22, 70, 0.48] };
+// how each time of day looks: a colour wash over the world, a warm glow, and how much the lights are on.
+// The look changes smoothly (a couple of seconds), so "it is getting dark" really happens on screen.
+// wash = a colour the world is multiplied by (white = unchanged), so dusk really darkens instead of fogging
+const DAY_LOOK = {
+  morgen: { wash: [255, 238, 215, 1], warm: 0.06, light: 0 },
+  tag: { wash: [255, 255, 255, 1], warm: 0.00, light: 0 },
+  abend: { wash: [182, 128, 158, 1], warm: 0.16, light: 0.85 },
+  nacht: { wash: [62, 74, 140, 1], warm: 0.00, light: 1 },
+};
+const HOUSE_IMGS = ["house_a", "house_b", "house_c", "house_d", "post_office", "cafe_house", "home17", "townhouse1", "townhouse2", "townhouse3", "fundbuero"];
+function dayLook(g) {
+  const tgt = DAY_LOOK[g.daytime] || DAY_LOOK.tag, now = performance.now();
+  if (!g._look || g._lookWorld !== g.world) { g._look = JSON.parse(JSON.stringify(tgt)); g._lookWorld = g.world; g._lookT = now; }
+  const dt = Math.min(0.1, (now - (g._lookT || now)) / 1000); g._lookT = now;
+  const k = g.auto ? 1 : 1 - Math.exp(-dt * 1.4), L = g._look;
+  for (let i = 0; i < 4; i++) L.wash[i] += (tgt.wash[i] - L.wash[i]) * k;
+  L.warm += (tgt.warm - L.warm) * k; L.light += (tgt.light - L.light) * k;
+  return L;
+}
 function drawDaytint(ctx, g) {
-  const tint = DAY_TINT[g.daytime];
-  if (tint && g.world && !g.world.indoor) { ctx.fillStyle = `rgba(${tint[0]},${tint[1]},${tint[2]},${tint[3]})`; ctx.fillRect(0, 0, WIDTH, HEIGHT); }
-  else if (tint && g.daytime === "nacht") { ctx.fillStyle = "rgba(16,22,70,0.22)"; ctx.fillRect(0, 0, WIDTH, HEIGHT); }
+  if (!g.world) return;
+  const L = dayLook(g), indoor = !!g.world.indoor, ox = g.cam[0], oy = g.cam[1];
+  // indoors the lamps are on: only a part of the darkening comes through
+  const mix = indoor ? 0.35 : 1, c = L.wash.slice(0, 3).map(v => Math.round(255 - (255 - v) * mix));
+  if (c.some(v => v < 254)) { ctx.save(); ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(0, 0, WIDTH, HEIGHT); ctx.restore(); }
+  if (L.warm > 0.005 && !indoor) {
+    const gr = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+    gr.addColorStop(0, `rgba(255,140,70,${L.warm})`); gr.addColorStop(0.6, "rgba(255,140,70,0)");
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  }
+  // lights: lamps and lit windows glow through the dusk
+  if (L.light > 0.02 && !indoor) {
+    ctx.save();
+    for (const p of g.world.props) {
+      if (!p.visible) continue;
+      const img = g.art.get(p.img); if (!img) continue;
+      const w = img.width, h = img.height, x0 = p.x - w / 2 - ox + p.offset[0], y0 = p.y - h - oy + p.offset[1];
+      if (x0 > WIDTH + 80 || x0 + w < -80 || y0 > HEIGHT + 80 || y0 + h < -80) continue;
+      const spots = [];
+      if (p.img === "lamp") spots.push([x0 + w / 2, y0 + 10, 80, 0.55]);
+      else if (HOUSE_IMGS.includes(p.img)) {
+        const W = Math.round((w / SCALE - 2)), dx = Math.floor(W / 2) - 5;
+        for (let wx = 8; wx < W - 10; wx += 22) {
+          if (Math.abs(wx - dx) < 14) continue;
+          const cx = x0 + (wx + 1 + 4.5) * SCALE, cy = y0 + (24 + 1 + 13.5) * SCALE;
+          ctx.globalCompositeOperation = "source-over";
+          ctx.fillStyle = `rgba(255,224,140,${0.85 * L.light})`; ctx.fillRect(cx - 7 * SCALE / 2, cy - 7 * SCALE / 2, 7 * SCALE, 7 * SCALE);
+          spots.push([cx, cy, 34, 0.45]);
+        }
+      }
+      ctx.globalCompositeOperation = "lighter";
+      for (const [cx, cy, r, s] of spots) {
+        const gr = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+        gr.addColorStop(0, `rgba(255,200,110,${s * L.light})`); gr.addColorStop(1, "rgba(255,200,110,0)");
+        ctx.fillStyle = gr; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+    }
+    ctx.restore();
+  }
   if (g.state === "play" && g.has("clock")) {
     const ic = g.art.wordIcon({ morgen: "guten_morgen", tag: "guten_tag", abend: "guten_abend", nacht: "gute_nacht" }[g.daytime]);
     const r = [WIDTH - 150, 66, 138, 34];
